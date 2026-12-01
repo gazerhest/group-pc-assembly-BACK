@@ -487,7 +487,7 @@ class BuildCompare(APIView):
         except ValueError:
             return error_response('Build IDs must be integers.', status.HTTP_400_BAD_REQUEST)
 
-        builds = Build.objects.select_related('author').filter(id_in=build_ids)
+        builds = Build.objects.select_related('author').filter(id__in=build_ids)
         if request.user.is_authenticated:
             if not request.user.is_staff:
                 builds = builds.filter(Q(is_public=True) | Q(author=request.user))

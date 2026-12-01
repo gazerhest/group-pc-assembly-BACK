@@ -7,7 +7,7 @@ from django.db import transaction
 class CategorySerializer(serializers.ModelSerializer):
     class Meta:
         model = Category
-        fields = ['if','name', 'description']
+        fields = ['id','name', 'description']
 
     def validate_name(self, value):
         if not value.strip():
@@ -37,7 +37,7 @@ class PartSerializer(serializers.ModelSerializer):
     
     class Meta:
         model = Part
-        fields = ['id', 'title', 'category', 'manufacturer', 'price', 'rating', 'specs', 'description', 'created_at', 'updated_at']
+        fields = ['id', 'title', 'category', 'manufacturer', 'price', 'rating', 'specs', 'description', 'created_at', 'updated_at', 'category_id', 'manufacturer_id']
         read_only_fields = ['id', 'rating', 'created_at', 'updated_at']
 
     def validate_price(self, value):
@@ -74,7 +74,7 @@ class ReviewSerializer(serializers.ModelSerializer):
     class Meta:
         model = Review
         fields = ['id', 'part', 'author', 'rating', 'comment', 'created_at']
-        read_only = ['id', 'part', 'author', 'created_at']
+        read_only_fields = ['id', 'part', 'author', 'created_at']
 
 
 class BuildItemSerializer(serializers.ModelSerializer):
@@ -122,7 +122,7 @@ class BuildSerializer(serializers.ModelSerializer):
     class Meta:
         model = Build
         fields = ['id', 'title', 'author', 'total_price', 'total_tdp', 'recommended_psu_watts',
-                  'is_public', 'share_token', 'items', 'items_count', 'created_at']
+                  'is_public', 'share_token', 'items', 'created_at']
         read_only_fields = ['id', 'author', 'total_price', 'total_tdp', 'recommended_psu_watts', 'share_token', 'created_at', 'updated_at']
 
     def validate(self, attrs):
@@ -141,7 +141,7 @@ class BuildSerializer(serializers.ModelSerializer):
                 **validated_data,
                 total_price=total_price,
                 total_tdp=total_tdp,
-                recommended_psu=recommended_psu,
+                recommended_psu_watts=recommended_psu,
                 share_token=share_token
             )
             BuildItem.objects.bulk_create([
@@ -163,7 +163,7 @@ class BuildSerializer(serializers.ModelSerializer):
                 total_price, total_tdp, recommended_psu = calc_build_metr(items_data)
                 instance.total_price = total_price
                 instance.total_tdp = total_tdp
-                instance.recommended_psu = recommended_psu
+                instance.recommended_psu_watts = recommended_psu
 
             instance.save()
         return instance
