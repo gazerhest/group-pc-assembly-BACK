@@ -125,7 +125,7 @@ def validate_build_compatibility(items_data):
     if psu:
         psu_wt = psu.specs.get('power_watts')
         if isinstance(psu_wt, (int,float)) and psu_wt < recommended_psu:
-            errors.append(f"suumary TDP of build: {total_tdp} wt, with additional reserve recommended PSU with power (at least): {recommended_psu}")
+            errors.append(f"sumary TDP of build: {total_tdp} wt, with additional reserve recommended PSU with power (at least): {recommended_psu}")
 
     # gpu length
     if case and gpus:
@@ -158,3 +158,37 @@ def validate_build_compatibility(items_data):
 
     if errors:
         raise ValidationError({"compatibility": errors})
+
+
+def check_build_compatibility(items_data):
+    total_price, total_tdp, recommended_psu = calc_build_metr(items_data)
+    errors = []
+    try:
+        validate_build_compatibility(items_data)
+    except ValidationError as exc:
+        for messages in exc.detail.values():
+            for msg in messages:
+                errors.append(str(msg))
+
+    return {
+        'is_compatible': len(errors) == 0,
+        'errors': errors,
+        'total_price': total_price,
+        'total_tdp': total_tdp,
+        'recommended_psu_watts': recommended_psu,
+    }
+
+
+def get_compatible_parts(selected_items, candidates_queryset):
+    selected_ids = [item['part'].id for item in selected_items]
+    candidates = candidates_queryset.exclude(id__in=selected_ids)
+
+    compatible_parts = []
+    for candidate in candidates:
+        try:
+            validate_build_compatibility(selected_items + [{'part': candidate, 'quantity': 1}])
+            compatible_parts.append(candidate)
+        except ValidationError:
+            continue
+
+    return compatible_parts
