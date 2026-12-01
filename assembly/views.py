@@ -7,6 +7,7 @@ from .models import Build, Category, Manufacturer, Part, Review
 from .permissions import IsAdminOrReadOnly, IsAuthorOrAdminOrReadOnly, IsBuildAccessAllowed
 from .serializers import (
     BuildCompareSerializer,
+    BuildItemSerializer,
     BuildListSerializer,
     BuildSerializer,
     CategorySerializer,
@@ -15,7 +16,7 @@ from .serializers import (
     PartSerializer,
     ReviewSerializer
 )
-from .services import recalc_part_rat
+from .services import check_build_compatibility, get_compatible_parts, recalc_part_rat
 from django.db.models import ProtectedError, Q
 
 
@@ -24,6 +25,36 @@ def error_response(message, status_code, details=None):
     if details:
         data['details'] = details
     return Response(data, status=status_code)
+
+
+def paginate_items(items, request, default_limit=12, max_limit=100):
+    try:
+        page = int(request.query_params.get('page', 1))
+        limit = int(request.query_params.get('limit', default_limit))
+    except ValueError:
+        return None, error_response(
+            'Query parameters page and limit must be integers.',
+            status.HTTP_400_BAD_REQUEST,
+        )
+
+    if page < 1 or limit < 1 or limit > max_limit:
+        return None, error_response(
+            f'Query parameter page must be >= 1 and limit must be between 1 and {max_limit}.',
+            status.HTTP_400_BAD_REQUEST,
+        )
+
+    total_items = len(items) if isinstance(items, list) else items.count()
+    total_pages = (total_items + limit - 1) // limit
+    start = (page - 1) * limit
+    end = start + limit
+
+    return {
+        'page': page,
+        'limit': limit,
+        'total_items': total_items,
+        'total_pages': total_pages,
+        'items': items[start:end],
+    }, None
 
 
 class CategoryList(APIView):
@@ -201,9 +232,22 @@ class PartList(APIView):
         allowed_ordering = ['price', '-price', 'rating', '-rating', 'title', '-created_at']
         if ordering in allowed_ordering:
             parts = parts.order_by(ordering)
-        serializer = PartSerializer(parts, many=True)
+        else:
+            parts = parts.order_by('id')
+
+        page_data, error = paginate_items(parts, request)
+        if error is not None:
+            return error
+
+        serializer = PartSerializer(page_data['items'], many=True)
         return Response(
-            serializer.data,
+            {
+                'page': page_data['page'],
+                'limit': page_data['limit'],
+                'total_items': page_data['total_items'],
+                'total_pages': page_data['total_pages'],
+                'data': serializer.data,
+            },
             status=status.HTTP_200_OK,
         )
 
@@ -326,9 +370,19 @@ class PartReviewList(APIView):
             return error_response(f'Part with ID {pk} not found.', status.HTTP_404_NOT_FOUND)
 
         reviews = part.reviews.all().order_by('-created_at')
-        serializer = ReviewSerializer(reviews, many=True)
+        page_data, error = paginate_items(reviews, request)
+        if error is not None:
+            return error
+
+        serializer = ReviewSerializer(page_data['items'], many=True)
         return Response(
-            serializer.data,
+            {
+                'page': page_data['page'],
+                'limit': page_data['limit'],
+                'total_items': page_data['total_items'],
+                'total_pages': page_data['total_pages'],
+                'data': serializer.data,
+            },
             status=status.HTTP_200_OK,
         )
 
@@ -387,9 +441,19 @@ class BuildList(APIView):
                 builds = builds.filter(author_id=int(user_id))
             except ValueError:
                 return error_response('user_id must be an integer.', status.HTTP_400_BAD_REQUEST)
-        serializer = BuildListSerializer(builds, many=True)
+        page_data, error = paginate_items(builds, request)
+        if error is not None:
+            return error
+
+        serializer = BuildListSerializer(page_data['items'], many=True)
         return Response(
-            serializer.data,
+            {
+                'page': page_data['page'],
+                'limit': page_data['limit'],
+                'total_items': page_data['total_items'],
+                'total_pages': page_data['total_pages'],
+                'data': serializer.data,
+            },
             status=status.HTTP_200_OK,
         )
 
@@ -512,3 +576,92 @@ class BuildShare(APIView):
             serializer.data,
             status=status.HTTP_200_OK,
         )
+
+
+class CompatiblePartsList(APIView):
+    permission_classes = [AllowAny]
+
+    def get(self, request):
+        category_param = request.query_params.get('category', '').strip()
+        if not category_param:
+            return error_response('Query parameter category is required.', status.HTTP_400_BAD_REQUEST)
+
+        if category_param.isdigit():
+            category = Category.objects.filter(id=int(category_param)).first()
+        else:
+            category = Category.objects.filter(name__iexact=category_param).first()
+
+        if category is None:
+            return error_response(f"Category '{category_param}' not found.", status.HTTP_404_NOT_FOUND)
+
+        selected_param = request.query_params.get('selected_ids', '').strip()
+        selected_items = []
+        if selected_param:
+            try:
+                selected_ids = [int(item.strip()) for item in selected_param.split(',') if item.strip()]
+            except ValueError:
+                return error_response('selected_ids must be comma-separated integers.', status.HTTP_400_BAD_REQUEST)
+
+            counts = {}
+            for pid in selected_ids:
+                counts[pid] = counts.get(pid, 0) + 1
+
+            selected_parts = list(Part.objects.filter(id__in=counts.keys()))
+            if len(selected_parts) != len(counts):
+                return error_response('One or more selected parts were not found.', status.HTTP_404_NOT_FOUND)
+
+            selected_items = [{'part': part, 'quantity': counts[part.id]} for part in selected_parts]
+
+        candidates = Part.objects.filter(category=category)
+        search = request.query_params.get('search')
+        if search:
+            candidates = candidates.filter(title__icontains=search)
+
+        ordering = request.query_params.get('ordering')
+        allowed_ordering = ['price', '-price', 'rating', '-rating', 'title', '-created_at']
+        if ordering in allowed_ordering:
+            candidates = candidates.order_by(ordering)
+        else:
+            candidates = candidates.order_by('id')
+
+        compatible_parts = get_compatible_parts(selected_items, candidates)
+
+        page_data, error = paginate_items(compatible_parts, request)
+        if error is not None:
+            return error
+
+        serializer = PartSerializer(page_data['items'], many=True)
+        return Response(
+            {
+                'category': category.name,
+                'page': page_data['page'],
+                'limit': page_data['limit'],
+                'total_items': page_data['total_items'],
+                'total_pages': page_data['total_pages'],
+                'data': serializer.data,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+class BuildCheck(APIView):
+    permission_classes = [AllowAny]
+
+    def post(self, request):
+        items_data = request.data.get('items')
+        if not isinstance(items_data, list) or len(items_data) == 0:
+            return error_response(
+                'Field items must be a non-empty list.',
+                status.HTTP_400_BAD_REQUEST,
+            )
+
+        serializer = BuildItemSerializer(data=items_data, many=True)
+        if not serializer.is_valid():
+            return error_response(
+                'Invalid items data for build check.',
+                status.HTTP_400_BAD_REQUEST,
+                details=serializer.errors,
+            )
+
+        result = check_build_compatibility(serializer.validated_data)
+        return Response(result, status=status.HTTP_200_OK)
