@@ -1,8 +1,22 @@
 from rest_framework import status
 from rest_framework.response import Response
 from rest_framework.views import APIView
+from rest_framework.permissions import AllowAny
 
 from .models import Build, Category, Manufacturer, Part, Review
+from .permissions import IsAdminOrReadOnly, IsAuthorOrAdminOrReadOnly, IsBuildAccessAllowed
+from .serializers import (
+    BuildCompareSerializer,
+    BuildListSerializer,
+    BuildSerializer,
+    CategorySerializer,
+    ManufacturerSerializer,
+    PartCompareSerializer,
+    PartSerializer,
+    ReviewSerializer
+)
+from .services import recalc_part_rat
+from django.db.models import ProtectedError, Q
 
 
 def error_response(message, status_code, details=None):
@@ -13,31 +27,29 @@ def error_response(message, status_code, details=None):
 
 
 class CategoryList(APIView):
-    # TODO: add permissions
+    permission_classes = [IsAdminOrReadOnly]
 
     def get(self, request):
         categories = Category.objects.all().order_by('name')
-        # TODO: add serialization
+        serializer = CategorySerializer(categories, many=True)
         return Response(
-            list(categories.values('id', 'name', 'description')),
+            serializer.data,
             status=status.HTTP_200_OK,
         )
 
     def post(self, request):
-        # TODO: add serialization
-        if not request.data:
-            return error_response(
-                'Invalid data for category creation.',
-                status.HTTP_400_BAD_REQUEST,
+        serializer = CategorySerializer(data=request.data)
+        if serializer.is_valid():
+            serializer.save()
+            return Response(
+                serializer.data,
+                status=status.HTTP_201_CREATED,
             )
-        return Response(
-            {'detail': 'TODO: add serialization'},
-            status=status.HTTP_201_CREATED,
-        )
+        return error_response('Invalid data for category creation.', status.HTTP_400_BAD_REQUEST, details=serializer.errors)
 
 
 class CategoryDetail(APIView):
-    # TODO: add permissions
+    permission_classes = [IsAdminOrReadOnly]
 
     def get_object(self, pk):
         try:
@@ -49,13 +61,9 @@ class CategoryDetail(APIView):
         category = self.get_object(pk)
         if category is None:
             return error_response(f'Category with ID {pk} not found.', status.HTTP_404_NOT_FOUND)
-        # TODO: add serialization
+        serializer = CategorySerializer(category)
         return Response(
-            {
-                'id': category.id,
-                'name': category.name,
-                'description': category.description,
-            },
+            serializer.data,
             status=status.HTTP_200_OK,
         )
 
@@ -63,17 +71,19 @@ class CategoryDetail(APIView):
         category = self.get_object(pk)
         if category is None:
             return error_response(f'Category with ID {pk} not found.', status.HTTP_404_NOT_FOUND)
-        # TODO: add serialization
-        if not request.data:
-            return error_response(
-                'Invalid data for category update.',
-                status.HTTP_400_BAD_REQUEST,
+        serializer = CategorySerializer(category, data=request.data)
+        if serializer.is_valid():
+            serializer.save()
+            return Response(
+                serializer.data,
+                status=status.HTTP_200_OK,
             )
-        return Response(
-            {'detail': 'TODO: add serialization'},
-            status=status.HTTP_200_OK,
+        return error_response(
+            'Invalid data for category update.',
+            status.HTTP_400_BAD_REQUEST,
+            details=serializer.errors
         )
-
+        
     def delete(self, request, pk):
         category = self.get_object(pk)
         if category is None:
@@ -90,31 +100,33 @@ class CategoryDetail(APIView):
 
 
 class ManufacturerList(APIView):
-    # TODO: add permissions
+    permission_classes = [IsAdminOrReadOnly]
 
     def get(self, request):
         manufacturers = Manufacturer.objects.all().order_by('name')
-        # TODO: add serialization
+        serializer = ManufacturerSerializer(manufacturers, many=True)
         return Response(
-            list(manufacturers.values('id', 'name', 'country', 'website', 'description')),
+            serializer.data,
             status=status.HTTP_200_OK,
         )
 
     def post(self, request):
-        # TODO: add serialization
-        if not request.data:
-            return error_response(
-                'Invalid data for manufacturer creation.',
-                status.HTTP_400_BAD_REQUEST,
+        serializer = ManufacturerSerializer(data=request.data)
+        if serializer.is_valid():
+            serializer.save()
+            return Response(
+                serializer.data,
+                status=status.HTTP_201_CREATED,
             )
-        return Response(
-            {'detail': 'TODO: add serialization'},
-            status=status.HTTP_201_CREATED,
+        return error_response(
+            'Invalid data for manufacturer creation.',
+            status.HTTP_400_BAD_REQUEST,
+            details=serializer.errors
         )
-
+        
 
 class ManufacturerDetail(APIView):
-    # TODO: add permissions
+    permission_classes = [IsAdminOrReadOnly]
 
     def get_object(self, pk):
         try:
@@ -126,15 +138,9 @@ class ManufacturerDetail(APIView):
         manufacturer = self.get_object(pk)
         if manufacturer is None:
             return error_response(f'Manufacturer with ID {pk} not found.', status.HTTP_404_NOT_FOUND)
-        # TODO: add serialization
+        serializer = ManufacturerSerializer(manufacturer)
         return Response(
-            {
-                'id': manufacturer.id,
-                'name': manufacturer.name,
-                'country': manufacturer.country,
-                'website': manufacturer.website,
-                'description': manufacturer.description,
-            },
+            serializer.data,
             status=status.HTTP_200_OK,
         )
 
@@ -142,16 +148,19 @@ class ManufacturerDetail(APIView):
         manufacturer = self.get_object(pk)
         if manufacturer is None:
             return error_response(f'Manufacturer with ID {pk} not found.', status.HTTP_404_NOT_FOUND)
-        # TODO: add serialization
-        if not request.data:
-            return error_response(
-                'Invalid data for manufacturer update.',
-                status.HTTP_400_BAD_REQUEST,
+        serializer = ManufacturerSerializer(manufacturer, data=request.data)
+        if serializer.is_valid():
+            serializer.save()
+            return Response(
+                serializer.data,
+                status=status.HTTP_200_OK,
             )
-        return Response(
-            {'detail': 'TODO: add serialization'},
-            status=status.HTTP_200_OK,
+        return error_response(
+            'Invalid data for manufacturer update.',
+            status.HTTP_400_BAD_REQUEST,
+            details=serializer.errors
         )
+        
 
     def delete(self, request, pk):
         manufacturer = self.get_object(pk)
@@ -169,7 +178,7 @@ class ManufacturerDetail(APIView):
 
 
 class PartList(APIView):
-    # TODO: add permissions
+    permission_classes = [IsAdminOrReadOnly]
 
     def get(self, request):
         parts = Part.objects.all()
@@ -177,6 +186,7 @@ class PartList(APIView):
         category_id = request.query_params.get('category')
         manufacturer_id = request.query_params.get('manufacturer')
         search = request.query_params.get('search')
+        ordering = request.query_params.get('ordering')
 
         try:
             if category_id:
@@ -188,29 +198,32 @@ class PartList(APIView):
         except ValueError:
             return error_response('Not correct search query.', status.HTTP_400_BAD_REQUEST)
 
-        # TODO: add filtering, sorting, pagination and serialization
+        allowed_ordering = ['price', '-price', 'rating', '-rating', 'title', '-created_at']
+        if ordering in allowed_ordering:
+            parts = parts.order_by(ordering)
+        serializer = PartSerializer(parts, many=True)
         return Response(
-            list(parts.values(
-                'id', 'title', 'category_id', 'manufacturer_id', 'price', 'rating', 'specs', 'description', 'created_at'
-            )),
+            serializer.data,
             status=status.HTTP_200_OK,
         )
 
     def post(self, request):
-        # TODO: add serialization
-        if not request.data:
-            return error_response(
-                'Invalid data for part creation.',
-                status.HTTP_400_BAD_REQUEST,
+        serializer = PartSerializer(data=request.data)
+        if serializer.is_valid():
+            part = serializer.save()
+            return Response(
+                PartSerializer(part).data,
+                status=status.HTTP_201_CREATED,
             )
-        return Response(
-            {'detail': 'TODO: add serialization'},
-            status=status.HTTP_201_CREATED,
+        return error_response(
+            'Invalid data for part creation.',
+            status.HTTP_400_BAD_REQUEST,
+            details=serializer.errors
         )
-
+        
 
 class PartDetail(APIView):
-    # TODO: add permissions
+    permission_classes = [IsAdminOrReadOnly]
 
     def get_object(self, pk):
         try:
@@ -222,19 +235,9 @@ class PartDetail(APIView):
         part = self.get_object(pk)
         if part is None:
             return error_response(f'Part with ID {pk} not found.', status.HTTP_404_NOT_FOUND)
-        # TODO: add serialization
+        serializer = PartSerializer(part)
         return Response(
-            {
-                'id': part.id,
-                'title': part.title,
-                'category': part.category.name,
-                'manufacturer': part.manufacturer.name,
-                'price': part.price,
-                'rating': part.rating,
-                'specs': part.specs,
-                'description': part.description,
-                'created_at': part.created_at,
-            },
+            serializer.data,
             status=status.HTTP_200_OK,
         )
 
@@ -242,41 +245,54 @@ class PartDetail(APIView):
         part = self.get_object(pk)
         if part is None:
             return error_response(f'Part with ID {pk} not found.', status.HTTP_404_NOT_FOUND)
-        # TODO: add serialization
-        if not request.data:
-            return error_response(
-                'Invalid data for part update.',
-                status.HTTP_400_BAD_REQUEST,
+        serializer = PartSerializer(part, data=request.data)
+        if serializer.is_valid():
+            upd_part = serializer.save()
+            return Response(
+                PartSerializer(upd_part).data,
+                status=status.HTTP_200_OK,
             )
-        return Response(
-            {'detail': 'TODO: add serialization'},
-            status=status.HTTP_200_OK,
+        return error_response(
+            'Invalid data for part update.',
+            status.HTTP_400_BAD_REQUEST,
+            details=serializer.errors
         )
+        
 
     def patch(self, request, pk):
         part = self.get_object(pk)
         if part is None:
             return error_response(f'Part with ID {pk} not found.', status.HTTP_404_NOT_FOUND)
-        # TODO: add serialization
-        if not request.data:
-            return error_response(
-                'Invalid data for part update.',
-                status.HTTP_400_BAD_REQUEST,
+        serializer = PartSerializer(part, data=request.data, partial=True)
+        if serializer.is_valid():
+            upd_part = serializer.save()
+            return Response(
+                PartSerializer(upd_part).data,
+                status=status.HTTP_200_OK,
             )
-        return Response(
-            {'detail': 'TODO: add serialization'},
-            status=status.HTTP_200_OK,
+        return error_response(
+            'Invalid data for part update.',
+            status.HTTP_400_BAD_REQUEST,
+            details=serializer.errors
         )
+        
 
     def delete(self, request, pk):
         part = self.get_object(pk)
         if part is None:
             return error_response(f'Part with ID {pk} not found.', status.HTTP_404_NOT_FOUND)
-        part.delete()
-        return Response(status=status.HTTP_204_NO_CONTENT)
+        try:
+            part.delete()
+            return Response(status=status.HTTP_204_NO_CONTENT)
+        except ProtectedError:
+            return error_response(
+                f"cannot del part {part.title}, cuz it used in existing user builds",
+                status.HTTP_409_CONFLICT
+            )
 
 
 class PartCompare(APIView):
+    permission_classes = [AllowAny]
     def get(self, request):
         ids_param = request.query_params.get('ids', '')
         if not ids_param:
@@ -287,16 +303,21 @@ class PartCompare(APIView):
         except ValueError:
             return error_response('Part IDs must be integers.', status.HTTP_400_BAD_REQUEST)
 
-        parts = Part.objects.filter(id__in=part_ids)
-        # TODO: check same category and add serialization
+        parts = Part.objects.select_related('category', 'manufacturer').filter(id__in=part_ids)
+        if not parts.exists():
+            return error_response('No parts found for the given IDs', status.HTTP_404_NOT_FOUND)
+        category_ids = set(parts.values_list('category_id', flat=True))
+        if len(category_ids) > 1:
+            return error_response("selected for comparison parts must belong to the same category", status.HTTP_400_BAD_REQUEST)
+        serializer = PartCompareSerializer(parts, many=True)
         return Response(
-            list(parts.values('id', 'title', 'category__name', 'price', 'specs')),
+            serializer.data,
             status=status.HTTP_200_OK,
         )
 
 
 class PartReviewList(APIView):
-    # TODO: add permissions
+    permission_classes = [IsAuthorOrAdminOrReadOnly]
 
     def get(self, request, pk):
         try:
@@ -305,9 +326,9 @@ class PartReviewList(APIView):
             return error_response(f'Part with ID {pk} not found.', status.HTTP_404_NOT_FOUND)
 
         reviews = part.reviews.all().order_by('-created_at')
-        # TODO: add serialization
+        serializer = ReviewSerializer(reviews, many=True)
         return Response(
-            list(reviews.values('id', 'author__username', 'rating', 'comment', 'created_at')),
+            serializer.data,
             status=status.HTTP_200_OK,
         )
 
@@ -317,24 +338,24 @@ class PartReviewList(APIView):
         except Part.DoesNotExist:
             return error_response(f'Part with ID {pk} not found.', status.HTTP_404_NOT_FOUND)
 
-        # TODO: add serialization and recalculate rating
-        if not request.data:
-            return error_response(
-                'Invalid data for review creation.',
-                status.HTTP_400_BAD_REQUEST,
-            )
-        return Response(
-            {'detail': 'TODO: add serialization'},
-            status=status.HTTP_201_CREATED,
+        serializer = ReviewSerializer(data=request.data)
+        if serializer.is_valid():
+            serializer.save(part=part, author=request.user)
+            recalc_part_rat(part)
+            return Response(serializer.data, status=status.HTTP_201_CREATED)
+        return error_response(
+            'Invalid data for review creation.',
+            status.HTTP_400_BAD_REQUEST,
+            details=serializer.errors
         )
 
 
 class PartReviewDetail(APIView):
-    # TODO: add permissions
+    permission_classes = [IsAuthorOrAdminOrReadOnly]
 
     def get_object(self, pk):
         try:
-            return Review.objects.get(pk=pk)
+            return Review.objects.select_related('part', 'author').get(pk=pk)
         except Review.DoesNotExist:
             return None
 
@@ -342,42 +363,54 @@ class PartReviewDetail(APIView):
         review = self.get_object(pk)
         if review is None:
             return error_response(f'Review with ID {pk} not found.', status.HTTP_404_NOT_FOUND)
-        # TODO: check author or admin
+        self.check_object_permissions(request, review)
+        part = review.part
         review.delete()
+        recalc_part_rat(part)
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
 class BuildList(APIView):
-    # TODO: add permissions
+    permission_classes = [IsBuildAccessAllowed]
 
     def get(self, request):
-        builds = Build.objects.all().order_by('-created_at')
+        builds = Build.objects.select_related('author').all().order_by('-created_at')
+        if request.user.is_authenticated:
+            if not request.user.is_staff:
+                builds = builds.filter(Q(is_public=True) | Q(author=request.user))
+        else:
+            builds = builds.filter(is_public=True)
+
         user_id = request.query_params.get('user_id')
         if user_id:
-            builds = builds.filter(author_id=user_id)
-        # TODO: filter private builds and add serialization
+            try:
+                builds = builds.filter(author_id=int(user_id))
+            except ValueError:
+                return error_response('user_id must be an integer.', status.HTTP_400_BAD_REQUEST)
+        serializer = BuildListSerializer(builds, many=True)
         return Response(
-            list(builds.values(
-                'id', 'title', 'author__username', 'total_price', 'total_tdp', 'recommended_psu_watts', 'is_public', 'created_at'
-            )),
+            serializer.data,
             status=status.HTTP_200_OK,
         )
 
     def post(self, request):
-        # TODO: add serialization and compatibility check
-        if not request.data:
-            return error_response(
-                'Invalid data for build creation.',
-                status.HTTP_400_BAD_REQUEST,
+        serializer = BuildSerializer(data=request.data)
+        if serializer.is_valid():
+            build = serializer.save(author=request.user)
+            return Response(
+                BuildSerializer(build).data,
+                status=status.HTTP_201_CREATED,
             )
-        return Response(
-            {'detail': 'TODO: add serialization'},
-            status=status.HTTP_201_CREATED,
+        
+        return error_response(
+            'Invalid data for build creation.',
+            status.HTTP_400_BAD_REQUEST,
+            details=serializer.errors
         )
-
+        
 
 class BuildDetail(APIView):
-    # TODO: add permissions
+    permission_classes = [IsBuildAccessAllowed]
 
     def get_object(self, pk):
         try:
@@ -389,18 +422,10 @@ class BuildDetail(APIView):
         build = self.get_object(pk)
         if build is None:
             return error_response(f'Build with ID {pk} not found.', status.HTTP_404_NOT_FOUND)
-        # TODO: check access and add serialization
+        self.check_object_permissions(request, build)
+        serializer = BuildSerializer(build)
         return Response(
-            {
-                'id': build.id,
-                'title': build.title,
-                'author': build.author.username,
-                'total_price': build.total_price,
-                'total_tdp': build.total_tdp,
-                'recommended_psu_watts': build.recommended_psu_watts,
-                'is_public': build.is_public,
-                'items': list(build.items.values('part_id', 'part__title', 'quantity')),
-            },
+            serializer.data,
             status=status.HTTP_200_OK,
         )
 
@@ -408,42 +433,50 @@ class BuildDetail(APIView):
         build = self.get_object(pk)
         if build is None:
             return error_response(f'Build with ID {pk} not found.', status.HTTP_404_NOT_FOUND)
-        # TODO: check author, compatibility and add serialization
-        if not request.data:
-            return error_response(
-                'Invalid data for build update.',
-                status.HTTP_400_BAD_REQUEST,
+        self.check_object_permissions(request, build)
+        serializer = BuildSerializer(build, data=request.data)
+        if serializer.is_valid():
+            upd_build = serializer.save()
+            return Response(
+                BuildSerializer(upd_build).data,
+                status=status.HTTP_200_OK,
             )
-        return Response(
-            {'detail': 'TODO: add serialization'},
-            status=status.HTTP_200_OK,
+        return error_response(
+            'Invalid data for build update.',
+            status.HTTP_400_BAD_REQUEST,
+            details=serializer.errors
         )
-
+        
     def patch(self, request, pk):
         build = self.get_object(pk)
         if build is None:
             return error_response(f'Build with ID {pk} not found.', status.HTTP_404_NOT_FOUND)
-        # TODO: check author and add serialization
-        if not request.data:
-            return error_response(
-                'Invalid data for build update.',
-                status.HTTP_400_BAD_REQUEST,
+        self.check_object_permissions(request, build)
+        serializer = BuildSerializer(build, data=request.data, partial=True)
+        if serializer.is_valid():
+            upd_build = serializer.save()
+            return Response(
+                BuildSerializer(upd_build).data,
+                status=status.HTTP_200_OK,
             )
-        return Response(
-            {'detail': 'TODO: add serialization'},
-            status=status.HTTP_200_OK,
+        return error_response(
+            'Invalid data for build update.',
+            status.HTTP_400_BAD_REQUEST,
+            details=serializer.errors
         )
-
+        
     def delete(self, request, pk):
         build = self.get_object(pk)
         if build is None:
             return error_response(f'Build with ID {pk} not found.', status.HTTP_404_NOT_FOUND)
-        # TODO: check author
+        self.check_object_permissions(request, build)
         build.delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
 class BuildCompare(APIView):
+    permission_classes = [AllowAny]
+    
     def get(self, request):
         ids_param = request.query_params.get('ids', '')
         if not ids_param:
@@ -454,33 +487,28 @@ class BuildCompare(APIView):
         except ValueError:
             return error_response('Build IDs must be integers.', status.HTTP_400_BAD_REQUEST)
 
-        builds = Build.objects.filter(id__in=build_ids)
-        # TODO: add serialization
+        builds = Build.objects.select_related('author').filter(id_in=build_ids)
+        if request.user.is_authenticated:
+            if not request.user.is_staff:
+                builds = builds.filter(Q(is_public=True) | Q(author=request.user))
+        else:
+            builds = builds.filter(is_public=True)
+        serializer = BuildCompareSerializer(builds, many=True)
         return Response(
-            list(builds.values(
-                'id', 'title', 'total_price', 'total_tdp', 'recommended_psu_watts'
-            )),
+            serializer.data,
             status=status.HTTP_200_OK,
         )
 
 
 class BuildShare(APIView):
+    permission_classes = [AllowAny]
     def get(self, request, share_token):
         try:
-            build = Build.objects.get(share_token=share_token)
+            build = Build.objects.select_related('author').prefetch_related('items__part__category').get(share_token=share_token)
         except Build.DoesNotExist:
             return error_response('Shared build not found.', status.HTTP_404_NOT_FOUND)
-
-        # TODO: add serialization
+        serializer= BuildSerializer(build)
         return Response(
-            {
-                'id': build.id,
-                'title': build.title,
-                'author': build.author.username,
-                'total_price': build.total_price,
-                'total_tdp': build.total_tdp,
-                'recommended_psu_watts': build.recommended_psu_watts,
-                'items': list(build.items.values('part_id', 'part__title', 'quantity')),
-            },
+            serializer.data,
             status=status.HTTP_200_OK,
         )
