@@ -1,8 +1,14 @@
 from rest_framework import serializers
+from .currency import convert_usd_to_uah
 from .models import Category, Manufacturer, Part, Review, Build, BuildItem
 from .services import calc_build_metr, validate_build_compatibility
 import secrets
 from django.db import transaction
+
+
+def _to_uah_str(usd_amount):
+    uah = convert_usd_to_uah(usd_amount)
+    return str(uah) if uah is not None else None
 
 class CategorySerializer(serializers.ModelSerializer):
     class Meta:
@@ -34,11 +40,15 @@ class PartSerializer(serializers.ModelSerializer):
     manufacturer_id = serializers.PrimaryKeyRelatedField(
         queryset=Manufacturer.objects.all(), source='manufacturer', write_only=True
     )
+    price_uah = serializers.SerializerMethodField()
     
     class Meta:
         model = Part
-        fields = ['id', 'title', 'category', 'manufacturer', 'price', 'rating', 'specs', 'description', 'created_at', 'updated_at', 'category_id', 'manufacturer_id']
+        fields = ['id', 'title', 'category', 'manufacturer', 'price', 'price_uah', 'rating', 'specs', 'description', 'created_at', 'updated_at', 'category_id', 'manufacturer_id']
         read_only_fields = ['id', 'rating', 'created_at', 'updated_at']
+
+    def get_price_uah(self, obj):
+        return _to_uah_str(obj.price)
 
     def validate_price(self, value):
         if value > 0:
@@ -61,10 +71,14 @@ class PartSerializer(serializers.ModelSerializer):
 class PartCompareSerializer(serializers.ModelSerializer):
     category = serializers.CharField(source='category.name', read_only=True)
     manufacturer = serializers.CharField(source='manufacturer.name', read_only=True)
+    price_uah = serializers.SerializerMethodField()
 
     class Meta:
         model = Part
-        fields = ['id', 'title', 'category', 'manufacturer', 'price', 'rating', 'specs', 'description']
+        fields = ['id', 'title', 'category', 'manufacturer', 'price', 'price_uah', 'rating', 'specs', 'description']
+
+    def get_price_uah(self, obj):
+        return _to_uah_str(obj.price)
 
 
 class ReviewSerializer(serializers.ModelSerializer):
@@ -85,41 +99,57 @@ class BuildItemSerializer(serializers.ModelSerializer):
     part_title=serializers.CharField(source='part.title', read_only=True)
     category = serializers.CharField(source='part.category.name', read_only=True)
     unit_price = serializers.DecimalField(source='part.price', max_digits=10, decimal_places=2, read_only=True)
+    unit_price_uah = serializers.SerializerMethodField()
     specs = serializers.JSONField(source='part.specs', read_only=True)
     quantity = serializers.IntegerField(min_value=1, default=1)
 
     class Meta:
         model = BuildItem
-        fields = ['id', 'part_id', 'part_title', 'category', 'unit_price', 'quantity', 'specs']
+        fields = ['id', 'part_id', 'part_title', 'category', 'unit_price', 'unit_price_uah', 'quantity', 'specs']
         read_only_fields = ['id']
+
+    def get_unit_price_uah(self, obj):
+        return _to_uah_str(obj.part.price)
 
 
 class BuildListSerializer(serializers.ModelSerializer):
     author = serializers.CharField(source='author.username', read_only=True)
+    total_price_uah = serializers.SerializerMethodField()
 
     class Meta:
         model = Build
-        fields = ['id', 'title', 'author', 'total_price', 'total_tdp', 'recommended_psu_watts', 'is_public', 'created_at']
+        fields = ['id', 'title', 'author', 'total_price', 'total_price_uah', 'total_tdp', 'recommended_psu_watts', 'is_public', 'created_at']
+
+    def get_total_price_uah(self, obj):
+        return _to_uah_str(obj.total_price)
 
 
 class BuildCompareSerializer(serializers.ModelSerializer):
     author = serializers.CharField(source='author.username', read_only=True)
     items_count = serializers.IntegerField(source='items.count', read_only=True)
+    total_price_uah = serializers.SerializerMethodField()
 
     class Meta:
         model = Build
-        fields = ['id', 'title', 'author', 'total_price', 'total_tdp', 'recommended_psu_watts', 'items_count', 'created_at']
+        fields = ['id', 'title', 'author', 'total_price', 'total_price_uah', 'total_tdp', 'recommended_psu_watts', 'items_count', 'created_at']
+
+    def get_total_price_uah(self, obj):
+        return _to_uah_str(obj.total_price)
 
 
 class BuildSerializer(serializers.ModelSerializer):
     author = serializers.CharField(source='author.username', read_only=True)
     items = BuildItemSerializer(many=True)
+    total_price_uah = serializers.SerializerMethodField()
 
     class Meta:
         model = Build
-        fields = ['id', 'title', 'author', 'total_price', 'total_tdp', 'recommended_psu_watts',
+        fields = ['id', 'title', 'author', 'total_price', 'total_price_uah', 'total_tdp', 'recommended_psu_watts',
                   'is_public', 'share_token', 'items', 'created_at']
         read_only_fields = ['id', 'author', 'total_price', 'total_tdp', 'recommended_psu_watts', 'share_token', 'created_at', 'updated_at']
+
+    def get_total_price_uah(self, obj):
+        return _to_uah_str(obj.total_price)
 
     def validate(self, attrs):
         if 'items' in attrs:
