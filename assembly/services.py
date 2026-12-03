@@ -24,7 +24,7 @@ def calc_build_metr(items_data):
 
     for item in items_data:
         part = item['part']
-        qty = item['quantity']
+        qty = item.get('quantity', 1)
         total_price += part.price * qty
         tdp = part.specs.get('tdp_watts', 0)
         if isinstance(tdp, (int,float)):
@@ -48,7 +48,7 @@ def validate_build_compatibility(items_data):
 
     for item in items_data:
         part = item['part']
-        qty = item['quantity']
+        qty = item.get('quantity', 1)
         if part.id in seen_parts:
             raise ValidationError({
                 "items": [f"Component '{part.title}' dublicated. change quantity instead"]
@@ -125,7 +125,7 @@ def validate_build_compatibility(items_data):
     if psu:
         psu_wt = psu.specs.get('power_watts')
         if isinstance(psu_wt, (int,float)) and psu_wt < recommended_psu:
-            errors.append(f"sumary TDP of build: {total_tdp} wt, with additional reserve recommended PSU with power (at least): {recommended_psu}")
+            errors.append(f"summary TDP of build: {total_tdp} wt, with additional reserve recommended PSU with power (at least): {recommended_psu}")
 
     # gpu length
     if case and gpus:
@@ -160,15 +160,21 @@ def validate_build_compatibility(items_data):
         raise ValidationError({"compatibility": errors})
 
 
-def check_build_compatibility(items_data):
-    total_price, total_tdp, recommended_psu = calc_build_metr(items_data)
-    errors = []
+def _collect_compatibility_errors(items_data):
     try:
         validate_build_compatibility(items_data)
+        return []
     except ValidationError as exc:
+        errors = []
         for messages in exc.detail.values():
             for msg in messages:
                 errors.append(str(msg))
+        return errors
+
+
+def check_build_compatibility(items_data):
+    total_price, total_tdp, recommended_psu = calc_build_metr(items_data)
+    errors = _collect_compatibility_errors(items_data)
 
     return {
         'is_compatible': len(errors) == 0,
@@ -180,15 +186,42 @@ def check_build_compatibility(items_data):
 
 
 def get_compatible_parts(selected_items, candidates_queryset):
-    selected_ids = [item['part'].id for item in selected_items]
-    candidates = candidates_queryset.exclude(id__in=selected_ids)
+    single_slot_roles = {'cpu', 'motherboard', 'psu', 'case', 'cooler'}
+    candidates = list(candidates_queryset)
+    if not candidates:
+        return []
+
+    target_role = candidates[0].category.name.strip().lower()
+    is_single_slot = target_role in single_slot_roles
+
+    if is_single_slot:
+        selected_ids = {item['part'].id for item in selected_items}
+        candidates = [part for part in candidates if part.id not in selected_ids]
+        base_items = [
+            item for item in selected_items
+            if item['part'].category.name.strip().lower() != target_role
+        ]
+    else:
+        base_items = list(selected_items)
+
+    base_errors = set(_collect_compatibility_errors(base_items)) if base_items else set()
 
     compatible_parts = []
     for candidate in candidates:
-        try:
-            validate_build_compatibility(selected_items + [{'part': candidate, 'quantity': 1}])
+        if not is_single_slot and any(item['part'].id == candidate.id for item in base_items):
+            test_items = [
+                {
+                    'part': item['part'],
+                    'quantity': item.get('quantity', 1) + (1 if item['part'].id == candidate.id else 0),
+                }
+                for item in base_items
+            ]
+        else:
+            test_items = base_items + [{'part': candidate, 'quantity': 1}]
+
+        candidate_errors = _collect_compatibility_errors(test_items)
+        new_errors = [err for err in candidate_errors if err not in base_errors]
+        if not new_errors:
             compatible_parts.append(candidate)
-        except ValidationError:
-            continue
 
     return compatible_parts

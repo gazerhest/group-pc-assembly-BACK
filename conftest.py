@@ -6,12 +6,12 @@ from rest_framework.test import APIClient
 
 @pytest.fixture(scope="function")
 def api_client():
-    yield APIClient()
+    return APIClient()
 
 
 @pytest.fixture(scope="function")
 def regular_user():
-    yield User.objects.create_user(
+    return User.objects.create_user(
         username='regular_user',
         email='user@example.com',
         password='password123',
@@ -21,7 +21,7 @@ def regular_user():
 
 @pytest.fixture(scope="function")
 def admin_user():
-    yield User.objects.create_user(
+    return User.objects.create_user(
         username='admin_user',
         email='admin@example.com',
         password='password123',
@@ -29,22 +29,22 @@ def admin_user():
     )
 
 
-def _authenticate_client(api_client, user, password):
+def _authenticate_client(client, user, password):
     login_url = reverse('auth-login')
-    tokens = api_client.post(
+    tokens = client.post(
         login_url,
         {'username': user.username, 'password': password},
         format='json',
     ).data
-    api_client.credentials(HTTP_AUTHORIZATION=f'Bearer {tokens["access"]}')
-    return api_client
+    client.credentials(HTTP_AUTHORIZATION=f'Bearer {tokens["access"]}')
+    return client
 
 
 @pytest.fixture(scope="function")
-def auth_client(api_client, regular_user):
-    yield _authenticate_client(api_client, regular_user, 'password123')
+def auth_client(regular_user):
+    return _authenticate_client(APIClient(), regular_user, 'password123')
 
 
 @pytest.fixture(scope="function")
-def admin_client(api_client, admin_user):
-    yield _authenticate_client(api_client, admin_user, 'password123')
+def admin_client(admin_user):
+    return _authenticate_client(APIClient(), admin_user, 'password123')
