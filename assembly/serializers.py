@@ -82,6 +82,7 @@ class BuildItemSerializer(serializers.ModelSerializer):
         queryset=Part.objects.select_related('category').all(),
         source='part'
     )
+    quantity = serializers.IntegerField(default=1)
     part_title=serializers.CharField(source='part.title', read_only=True)
     category = serializers.CharField(source='part.category.name', read_only=True)
     unit_price = serializers.DecimalField(source='part.price', max_digits=10, decimal_places=2, read_only=True)
@@ -141,7 +142,7 @@ class BuildSerializer(serializers.ModelSerializer):
                 share_token=share_token
             )
             BuildItem.objects.bulk_create([
-                BuildItem(build=build, part=item['part'], quantity=item['quantity']) for item in items_data
+                BuildItem(build=build, part=item['part'], quantity=item.get('quantity', 1)) for item in items_data
             ])
         return build
 
@@ -154,7 +155,7 @@ class BuildSerializer(serializers.ModelSerializer):
             if items_data is not None:
                 instance.items.all().delete()
                 BuildItem.objects.bulk_create([
-                    BuildItem(build=instance, part=item['part'], quantity=item['quantity']) for item in items_data
+                    BuildItem(build=instance, part=item['part'], quantity=item.get('quantity', 1)) for item in items_data
                 ])
                 total_price, total_tdp, recommended_psu = calc_build_metr(items_data)
                 instance.total_price = total_price

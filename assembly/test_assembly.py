@@ -1,19 +1,30 @@
 import pytest
 from rest_framework import status
 
-from assembly.models import Category, Manufacturer, Part
+from assembly.models import Build, Category, Manufacturer, Part, Review
 
 
 # Pagination
 @pytest.mark.django_db
 def test_parts_pagination_positive(api_client):
+    expected_total = Part.objects.count()
+    expected_pages = (expected_total + 5 - 1) // 5
+
     response = api_client.get('/api/v1/parts/?page=2&limit=5')
     assert response.status_code == status.HTTP_200_OK
     assert response.data['page'] == 2
     assert response.data['limit'] == 5
-    assert response.data['total_items'] == 100
-    assert response.data['total_pages'] == 20
+    assert response.data['total_items'] == expected_total
+    assert response.data['total_pages'] == expected_pages
     assert len(response.data['data']) == 5
+
+
+@pytest.mark.django_db
+def test_parts_pagination_empty_params_use_defaults(api_client):
+    response = api_client.get('/api/v1/parts/?page=&limit=')
+    assert response.status_code == status.HTTP_200_OK
+    assert response.data['page'] == 1
+    assert response.data['limit'] == 12
 
 
 @pytest.mark.django_db
@@ -23,6 +34,51 @@ def test_parts_pagination_invalid_params(api_client):
 
     response_non_int = api_client.get('/api/v1/parts/?page=abc')
     assert response_non_int.status_code == status.HTTP_400_BAD_REQUEST
+
+
+@pytest.mark.django_db
+def test_reviews_pagination(api_client, regular_user, admin_user):
+    part = Part.objects.first()
+    Review.objects.create(part=part, author=regular_user, rating=5, comment='Great')
+    Review.objects.create(part=part, author=admin_user, rating=4, comment='Good')
+
+    response = api_client.get(f'/api/v1/parts/{part.id}/reviews/?page=1&limit=1')
+    assert response.status_code == status.HTTP_200_OK
+    assert response.data['page'] == 1
+    assert response.data['limit'] == 1
+    assert response.data['total_items'] == 2
+    assert response.data['total_pages'] == 2
+    assert len(response.data['data']) == 1
+
+
+@pytest.mark.django_db
+def test_builds_pagination(api_client, regular_user):
+    Build.objects.create(
+        title='Public Build 1',
+        author=regular_user,
+        total_price='500.00',
+        total_tdp=150,
+        recommended_psu_watts=200,
+        is_public=True,
+        share_token='token-build-1',
+    )
+    Build.objects.create(
+        title='Public Build 2',
+        author=regular_user,
+        total_price='900.00',
+        total_tdp=300,
+        recommended_psu_watts=400,
+        is_public=True,
+        share_token='token-build-2',
+    )
+
+    response = api_client.get('/api/v1/builds/?page=1&limit=1')
+    assert response.status_code == status.HTTP_200_OK
+    assert response.data['page'] == 1
+    assert response.data['limit'] == 1
+    assert response.data['total_items'] == 2
+    assert response.data['total_pages'] == 2
+    assert len(response.data['data']) == 1
 
 
 # Compatible parts
@@ -38,6 +94,23 @@ def test_compatible_parts_filters_motherboards_by_cpu_socket(api_client):
     assert response.data['category'] == 'Motherboard'
     assert response.data['total_items'] > 0
     for item in response.data['data']:
+        assert item['specs']['socket'] == 'AM5'
+
+
+@pytest.mark.django_db
+def test_compatible_parts_allows_swapping_single_slot_part(api_client):
+    am5_cpu = Part.objects.filter(category__name='CPU', specs__socket='AM5').first()
+    am5_mobo = Part.objects.filter(category__name='Motherboard', specs__socket='AM5').first()
+    assert am5_cpu is not None
+    assert am5_mobo is not None
+
+    response = api_client.get(
+        f'/api/v1/parts/compatible/?category=CPU&selected_ids={am5_cpu.id},{am5_mobo.id}'
+    )
+    assert response.status_code == status.HTTP_200_OK
+    assert response.data['total_items'] > 0
+    for item in response.data['data']:
+        assert item['id'] != am5_cpu.id
         assert item['specs']['socket'] == 'AM5'
 
 
@@ -61,6 +134,8 @@ def test_compatible_parts_filters_ram_by_motherboard_ddr_and_quantity(api_client
     )
     assert response.status_code == status.HTTP_200_OK
     assert response.data['total_items'] > 0
+    returned_ids = [item['id'] for item in response.data['data']]
+    assert ddr4_kit.id in returned_ids
     for item in response.data['data']:
         assert item['specs']['memory_type'][0] == 'DDR4'
 
@@ -70,6 +145,20 @@ def test_compatible_parts_filters_ram_by_motherboard_ddr_and_quantity(api_client
     )
     assert full_slots_response.status_code == status.HTTP_200_OK
     assert full_slots_response.data['total_items'] == 0
+
+
+@pytest.mark.django_db
+def test_compatible_parts_ignores_preexisting_unrelated_conflict(api_client):
+    am5_cpu = Part.objects.filter(category__name='CPU', specs__socket='AM5').first()
+    am4_mobo = Part.objects.filter(category__name='Motherboard', specs__socket='AM4').first()
+    assert am5_cpu is not None
+    assert am4_mobo is not None
+
+    response = api_client.get(
+        f'/api/v1/parts/compatible/?category=Storage&selected_ids={am5_cpu.id},{am4_mobo.id}'
+    )
+    assert response.status_code == status.HTTP_200_OK
+    assert response.data['total_items'] > 0
 
 
 @pytest.mark.django_db
@@ -112,6 +201,18 @@ def test_build_check_compatible_positive(api_client):
 
 
 @pytest.mark.django_db
+def test_build_check_defaults_missing_quantity(api_client):
+    cpu = Part.objects.filter(category__name='CPU', specs__socket='AM5').first()
+    response = api_client.post(
+        '/api/v1/builds/check/',
+        data={'items': [{'part_id': cpu.id}]},
+        format='json',
+    )
+    assert response.status_code == status.HTTP_200_OK
+    assert response.data['is_compatible'] is True
+
+
+@pytest.mark.django_db
 def test_build_check_incompatible_negative(api_client):
     am5_cpu = Part.objects.filter(category__name='CPU', specs__socket='AM5').first()
     am4_mobo = Part.objects.filter(category__name='Motherboard', specs__socket='AM4').first()
@@ -132,6 +233,9 @@ def test_build_check_incompatible_negative(api_client):
 def test_build_check_invalid_payload(api_client):
     response = api_client.post('/api/v1/builds/check/', data={'items': []}, format='json')
     assert response.status_code == status.HTTP_400_BAD_REQUEST
+
+    list_response = api_client.post('/api/v1/builds/check/', data=[{'part_id': 1}], format='json')
+    assert list_response.status_code == status.HTTP_400_BAD_REQUEST
 
 
 # Authentication and permissions

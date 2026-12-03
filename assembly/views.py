@@ -28,9 +28,11 @@ def error_response(message, status_code, details=None):
 
 
 def paginate_items(items, request, default_limit=12, max_limit=100):
+    raw_page = request.query_params.get('page')
+    raw_limit = request.query_params.get('limit')
     try:
-        page = int(request.query_params.get('page', 1))
-        limit = int(request.query_params.get('limit', default_limit))
+        page = int(raw_page) if raw_page not in (None, '') else 1
+        limit = int(raw_limit) if raw_limit not in (None, '') else default_limit
     except ValueError:
         return None, error_response(
             'Query parameters page and limit must be integers.',
@@ -55,6 +57,22 @@ def paginate_items(items, request, default_limit=12, max_limit=100):
         'total_pages': total_pages,
         'items': items[start:end],
     }, None
+
+
+def paginated_response(page_data, serialized_data, extra=None):
+    body = {}
+    if extra:
+        body.update(extra)
+    body.update(
+        {
+            'page': page_data['page'],
+            'limit': page_data['limit'],
+            'total_items': page_data['total_items'],
+            'total_pages': page_data['total_pages'],
+            'data': serialized_data,
+        }
+    )
+    return Response(body, status=status.HTTP_200_OK)
 
 
 class CategoryList(APIView):
@@ -212,7 +230,7 @@ class PartList(APIView):
     permission_classes = [IsAdminOrReadOnly]
 
     def get(self, request):
-        parts = Part.objects.all()
+        parts = Part.objects.select_related('category', 'manufacturer').all()
 
         category_id = request.query_params.get('category')
         manufacturer_id = request.query_params.get('manufacturer')
@@ -231,7 +249,7 @@ class PartList(APIView):
 
         allowed_ordering = ['price', '-price', 'rating', '-rating', 'title', '-created_at']
         if ordering in allowed_ordering:
-            parts = parts.order_by(ordering)
+            parts = parts.order_by(ordering, 'id')
         else:
             parts = parts.order_by('id')
 
@@ -240,16 +258,7 @@ class PartList(APIView):
             return error
 
         serializer = PartSerializer(page_data['items'], many=True)
-        return Response(
-            {
-                'page': page_data['page'],
-                'limit': page_data['limit'],
-                'total_items': page_data['total_items'],
-                'total_pages': page_data['total_pages'],
-                'data': serializer.data,
-            },
-            status=status.HTTP_200_OK,
-        )
+        return paginated_response(page_data, serializer.data)
 
     def post(self, request):
         serializer = PartSerializer(data=request.data)
@@ -369,22 +378,13 @@ class PartReviewList(APIView):
         except Part.DoesNotExist:
             return error_response(f'Part with ID {pk} not found.', status.HTTP_404_NOT_FOUND)
 
-        reviews = part.reviews.all().order_by('-created_at')
+        reviews = part.reviews.select_related('author').all().order_by('-created_at', '-id')
         page_data, error = paginate_items(reviews, request)
         if error is not None:
             return error
 
         serializer = ReviewSerializer(page_data['items'], many=True)
-        return Response(
-            {
-                'page': page_data['page'],
-                'limit': page_data['limit'],
-                'total_items': page_data['total_items'],
-                'total_pages': page_data['total_pages'],
-                'data': serializer.data,
-            },
-            status=status.HTTP_200_OK,
-        )
+        return paginated_response(page_data, serializer.data)
 
     def post(self, request, pk):
         try:
@@ -428,7 +428,7 @@ class BuildList(APIView):
     permission_classes = [IsBuildAccessAllowed]
 
     def get(self, request):
-        builds = Build.objects.select_related('author').all().order_by('-created_at')
+        builds = Build.objects.select_related('author').all().order_by('-created_at', '-id')
         if request.user.is_authenticated:
             if not request.user.is_staff:
                 builds = builds.filter(Q(is_public=True) | Q(author=request.user))
@@ -446,16 +446,7 @@ class BuildList(APIView):
             return error
 
         serializer = BuildListSerializer(page_data['items'], many=True)
-        return Response(
-            {
-                'page': page_data['page'],
-                'limit': page_data['limit'],
-                'total_items': page_data['total_items'],
-                'total_pages': page_data['total_pages'],
-                'data': serializer.data,
-            },
-            status=status.HTTP_200_OK,
-        )
+        return paginated_response(page_data, serializer.data)
 
     def post(self, request):
         serializer = BuildSerializer(data=request.data)
@@ -606,13 +597,15 @@ class CompatiblePartsList(APIView):
             for pid in selected_ids:
                 counts[pid] = counts.get(pid, 0) + 1
 
-            selected_parts = list(Part.objects.filter(id__in=counts.keys()))
+            selected_parts = list(
+                Part.objects.select_related('category', 'manufacturer').filter(id__in=counts.keys())
+            )
             if len(selected_parts) != len(counts):
                 return error_response('One or more selected parts were not found.', status.HTTP_404_NOT_FOUND)
 
             selected_items = [{'part': part, 'quantity': counts[part.id]} for part in selected_parts]
 
-        candidates = Part.objects.filter(category=category)
+        candidates = Part.objects.select_related('category', 'manufacturer').filter(category=category)
         search = request.query_params.get('search')
         if search:
             candidates = candidates.filter(title__icontains=search)
@@ -620,7 +613,7 @@ class CompatiblePartsList(APIView):
         ordering = request.query_params.get('ordering')
         allowed_ordering = ['price', '-price', 'rating', '-rating', 'title', '-created_at']
         if ordering in allowed_ordering:
-            candidates = candidates.order_by(ordering)
+            candidates = candidates.order_by(ordering, 'id')
         else:
             candidates = candidates.order_by('id')
 
@@ -631,23 +624,19 @@ class CompatiblePartsList(APIView):
             return error
 
         serializer = PartSerializer(page_data['items'], many=True)
-        return Response(
-            {
-                'category': category.name,
-                'page': page_data['page'],
-                'limit': page_data['limit'],
-                'total_items': page_data['total_items'],
-                'total_pages': page_data['total_pages'],
-                'data': serializer.data,
-            },
-            status=status.HTTP_200_OK,
-        )
+        return paginated_response(page_data, serializer.data, extra={'category': category.name})
 
 
 class BuildCheck(APIView):
     permission_classes = [AllowAny]
 
     def post(self, request):
+        if not isinstance(request.data, dict):
+            return error_response(
+                'Request body must be a JSON object.',
+                status.HTTP_400_BAD_REQUEST,
+            )
+
         items_data = request.data.get('items')
         if not isinstance(items_data, list) or len(items_data) == 0:
             return error_response(
