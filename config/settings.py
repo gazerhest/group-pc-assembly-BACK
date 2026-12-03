@@ -163,6 +163,9 @@ SIMPLE_JWT = {
     'SIGNING_KEY': os.getenv('JWT_SECRET_KEY'),
 }
 
+LOGS_DIR = BASE_DIR / 'logs'
+os.makedirs(LOGS_DIR, exist_ok=True)
+
 LOGGING = {
     'version': 1,
     'disable_existing_loggers': False,
@@ -176,15 +179,21 @@ LOGGING = {
             'class': 'logging.StreamHandler',
             'formatter': 'verbose',
         },
+        'file': {
+            'class': 'logging.FileHandler',
+            'filename': LOGS_DIR / 'app.log',
+            'formatter': 'verbose',
+            'encoding': 'utf-8',
+        },
     },
     'loggers': {
         'assembly': {
-            'handlers': ['console'],
+            'handlers': ['console', 'file'],
             'level': os.getenv('LOG_LEVEL', 'INFO'),
             'propagate': False,
         },
         'users': {
-            'handlers': ['console'],
+            'handlers': ['console', 'file'],
             'level': os.getenv('LOG_LEVEL', 'INFO'),
             'propagate': False,
         },
