@@ -86,16 +86,12 @@ class BuildItemSerializer(serializers.ModelSerializer):
     category = serializers.CharField(source='part.category.name', read_only=True)
     unit_price = serializers.DecimalField(source='part.price', max_digits=10, decimal_places=2, read_only=True)
     specs = serializers.JSONField(source='part.specs', read_only=True)
+    quantity = serializers.IntegerField(min_value=1, default=1)
 
     class Meta:
         model = BuildItem
         fields = ['id', 'part_id', 'part_title', 'category', 'unit_price', 'quantity', 'specs']
         read_only_fields = ['id']
-
-    def validate_quantity(self, value):
-        if value < 1:
-            raise serializers.ValidationError("quantity of component should be not less then 1")
-        return value
 
 
 class BuildListSerializer(serializers.ModelSerializer):
