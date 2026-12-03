@@ -2,6 +2,7 @@ import math
 from decimal import Decimal
 from django.db.models import Avg
 from rest_framework.exceptions import ValidationError
+from .currency import convert_usd_to_uah
 
 def _extract_memory_info(specs):
     raw = specs.get('memory_type')
@@ -180,6 +181,7 @@ def check_build_compatibility(items_data):
         'is_compatible': len(errors) == 0,
         'errors': errors,
         'total_price': total_price,
+        'total_price_uah': convert_usd_to_uah(total_price),
         'total_tdp': total_tdp,
         'recommended_psu_watts': recommended_psu,
     }

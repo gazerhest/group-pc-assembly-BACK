@@ -1,7 +1,17 @@
+from decimal import Decimal
 import pytest
 from django.contrib.auth.models import User
+from django.core.cache import cache
 from django.urls import reverse
 from rest_framework.test import APIClient
+
+from assembly.currency import NBU_CACHE_KEY
+
+
+@pytest.fixture(autouse=True)
+def mock_nbu_rate_cache():
+    cache.clear()
+    cache.set(NBU_CACHE_KEY, Decimal('41.50'))
 
 
 @pytest.fixture(scope="function")
