@@ -1,3 +1,5 @@
+import logging
+
 from rest_framework import status
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -18,6 +20,8 @@ from .serializers import (
 )
 from .services import check_build_compatibility, get_compatible_parts, recalc_part_rat
 from django.db.models import ProtectedError, Q
+
+logger = logging.getLogger(__name__)
 
 
 def error_response(message, status_code, details=None):
@@ -237,6 +241,9 @@ class PartList(APIView):
         search = request.query_params.get('search')
         ordering = request.query_params.get('ordering')
 
+        logger.debug(
+            f"Listing parts (category={category_id}, manufacturer={manufacturer_id}, search={search})"
+        )
         try:
             if category_id:
                 parts = parts.filter(category_id=category_id)
@@ -245,6 +252,9 @@ class PartList(APIView):
             if search:
                 parts = parts.filter(title__icontains=search)
         except ValueError:
+            logger.error(
+                f"Invalid filter query for parts: category={category_id}, manufacturer={manufacturer_id}"
+            )
             return error_response('Not correct search query.', status.HTTP_400_BAD_REQUEST)
 
         allowed_ordering = ['price', '-price', 'rating', '-rating', 'title', '-created_at']
@@ -264,10 +274,16 @@ class PartList(APIView):
         serializer = PartSerializer(data=request.data)
         if serializer.is_valid():
             part = serializer.save()
+            logger.info(
+                f"Part created: id={part.id}, title={part.title}, user_id={request.user.id}"
+            )
             return Response(
                 PartSerializer(part).data,
                 status=status.HTTP_201_CREATED,
             )
+        logger.warning(
+            f"Part creation validation failed: user_id={request.user.id}, fields={list(serializer.errors.keys())}"
+        )
         return error_response(
             'Invalid data for part creation.',
             status.HTTP_400_BAD_REQUEST,
@@ -287,6 +303,7 @@ class PartDetail(APIView):
     def get(self, request, pk):
         part = self.get_object(pk)
         if part is None:
+            logger.warning(f"Part not found: id={pk}")
             return error_response(f'Part with ID {pk} not found.', status.HTTP_404_NOT_FOUND)
         serializer = PartSerializer(part)
         return Response(
@@ -297,14 +314,19 @@ class PartDetail(APIView):
     def put(self, request, pk):
         part = self.get_object(pk)
         if part is None:
+            logger.warning(f"Part not found for update: id={pk}")
             return error_response(f'Part with ID {pk} not found.', status.HTTP_404_NOT_FOUND)
         serializer = PartSerializer(part, data=request.data)
         if serializer.is_valid():
             upd_part = serializer.save()
+            logger.info(f"Part updated: id={upd_part.id}, user_id={request.user.id}")
             return Response(
                 PartSerializer(upd_part).data,
                 status=status.HTTP_200_OK,
             )
+        logger.warning(
+            f"Part update validation failed: id={pk}, user_id={request.user.id}, fields={list(serializer.errors.keys())}"
+        )
         return error_response(
             'Invalid data for part update.',
             status.HTTP_400_BAD_REQUEST,
@@ -315,14 +337,21 @@ class PartDetail(APIView):
     def patch(self, request, pk):
         part = self.get_object(pk)
         if part is None:
+            logger.warning(f"Part not found for partial update: id={pk}")
             return error_response(f'Part with ID {pk} not found.', status.HTTP_404_NOT_FOUND)
         serializer = PartSerializer(part, data=request.data, partial=True)
         if serializer.is_valid():
             upd_part = serializer.save()
+            logger.info(
+                f"Part partially updated: id={upd_part.id}, user_id={request.user.id}"
+            )
             return Response(
                 PartSerializer(upd_part).data,
                 status=status.HTTP_200_OK,
             )
+        logger.warning(
+            f"Part partial update validation failed: id={pk}, user_id={request.user.id}, fields={list(serializer.errors.keys())}"
+        )
         return error_response(
             'Invalid data for part update.',
             status.HTTP_400_BAD_REQUEST,
@@ -333,11 +362,16 @@ class PartDetail(APIView):
     def delete(self, request, pk):
         part = self.get_object(pk)
         if part is None:
+            logger.warning(f"Part not found for deletion: id={pk}")
             return error_response(f'Part with ID {pk} not found.', status.HTTP_404_NOT_FOUND)
         try:
             part.delete()
+            logger.info(f"Part deleted: id={pk}, user_id={request.user.id}")
             return Response(status=status.HTTP_204_NO_CONTENT)
         except ProtectedError:
+            logger.warning(
+                f"Part deletion blocked by protected relation: id={pk}, user_id={request.user.id}"
+            )
             return error_response(
                 f"cannot del part {part.title}, cuz it used in existing user builds",
                 status.HTTP_409_CONFLICT
@@ -394,9 +428,15 @@ class PartReviewList(APIView):
 
         serializer = ReviewSerializer(data=request.data)
         if serializer.is_valid():
-            serializer.save(part=part, author=request.user)
+            review = serializer.save(part=part, author=request.user)
             recalc_part_rat(part)
+            logger.info(
+                f"Review created: id={review.id}, part_id={part.id}, user_id={request.user.id}"
+            )
             return Response(serializer.data, status=status.HTTP_201_CREATED)
+        logger.warning(
+            f"Review creation validation failed: part_id={part.id}, user_id={request.user.id}, fields={list(serializer.errors.keys())}"
+        )
         return error_response(
             'Invalid data for review creation.',
             status.HTTP_400_BAD_REQUEST,
@@ -416,11 +456,13 @@ class PartReviewDetail(APIView):
     def delete(self, request, pk):
         review = self.get_object(pk)
         if review is None:
+            logger.warning(f"Review not found for deletion: id={pk}")
             return error_response(f'Review with ID {pk} not found.', status.HTTP_404_NOT_FOUND)
         self.check_object_permissions(request, review)
         part = review.part
         review.delete()
         recalc_part_rat(part)
+        logger.info(f"Review deleted: id={pk}, part_id={part.id}, user_id={request.user.id}")
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
@@ -452,11 +494,14 @@ class BuildList(APIView):
         serializer = BuildSerializer(data=request.data)
         if serializer.is_valid():
             build = serializer.save(author=request.user)
+            logger.info(f"Build created: id={build.id}, user_id={request.user.id}")
             return Response(
                 BuildSerializer(build).data,
                 status=status.HTTP_201_CREATED,
             )
-        
+        logger.warning(
+            f"Build creation validation failed: user_id={request.user.id}, fields={list(serializer.errors.keys())}"
+        )
         return error_response(
             'Invalid data for build creation.',
             status.HTTP_400_BAD_REQUEST,
@@ -487,15 +532,20 @@ class BuildDetail(APIView):
     def put(self, request, pk):
         build = self.get_object(pk)
         if build is None:
+            logger.warning(f"Build not found for update: id={pk}")
             return error_response(f'Build with ID {pk} not found.', status.HTTP_404_NOT_FOUND)
         self.check_object_permissions(request, build)
         serializer = BuildSerializer(build, data=request.data)
         if serializer.is_valid():
             upd_build = serializer.save()
+            logger.info(f"Build updated: id={upd_build.id}, user_id={request.user.id}")
             return Response(
                 BuildSerializer(upd_build).data,
                 status=status.HTTP_200_OK,
             )
+        logger.warning(
+            f"Build update validation failed: id={pk}, user_id={request.user.id}, fields={list(serializer.errors.keys())}"
+        )
         return error_response(
             'Invalid data for build update.',
             status.HTTP_400_BAD_REQUEST,
@@ -505,15 +555,22 @@ class BuildDetail(APIView):
     def patch(self, request, pk):
         build = self.get_object(pk)
         if build is None:
+            logger.warning(f"Build not found for partial update: id={pk}")
             return error_response(f'Build with ID {pk} not found.', status.HTTP_404_NOT_FOUND)
         self.check_object_permissions(request, build)
         serializer = BuildSerializer(build, data=request.data, partial=True)
         if serializer.is_valid():
             upd_build = serializer.save()
+            logger.info(
+                f"Build partially updated: id={upd_build.id}, user_id={request.user.id}"
+            )
             return Response(
                 BuildSerializer(upd_build).data,
                 status=status.HTTP_200_OK,
             )
+        logger.warning(
+            f"Build partial update validation failed: id={pk}, user_id={request.user.id}, fields={list(serializer.errors.keys())}"
+        )
         return error_response(
             'Invalid data for build update.',
             status.HTTP_400_BAD_REQUEST,
@@ -523,9 +580,11 @@ class BuildDetail(APIView):
     def delete(self, request, pk):
         build = self.get_object(pk)
         if build is None:
+            logger.warning(f"Build not found for deletion: id={pk}")
             return error_response(f'Build with ID {pk} not found.', status.HTTP_404_NOT_FOUND)
         self.check_object_permissions(request, build)
         build.delete()
+        logger.info(f"Build deleted: id={pk}, user_id={request.user.id}")
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
