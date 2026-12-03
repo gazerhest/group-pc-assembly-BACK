@@ -1,8 +1,10 @@
 import json
+import logging
 from decimal import Decimal,ROUND_HALF_UP
 from urllib.request import urlopen
 from django.core.cache import cache
 
+logger = logging.getLogger(__name__)
 NBU_CACHE_KEY = 'nbu_usd_rate'
 _CACHE_MISS = object()
 
@@ -20,7 +22,7 @@ def fetch_usd_rate_nbu():
 
     rate = Decimal(str(raw_rate))
     if rate <= 0:
-        raise ValueError('echange rate must be >0')
+        raise ValueError('exchange rate must be >0')
     return rate
 
 def get_usd_to_uah_rate():
@@ -31,7 +33,8 @@ def get_usd_to_uah_rate():
         rate = fetch_usd_rate_nbu()
         cache.set(NBU_CACHE_KEY, rate, timeout=43200) # success, returned rate value
         return rate
-    except Exception:
+    except Exception as exc:
+        logger.warning(f"Failed to fetch USD exchange rate from NBU API: {exc}")
         cache.set(NBU_CACHE_KEY, None, timeout=300) # if NBU lied down, cache setled as None
         return None
 
