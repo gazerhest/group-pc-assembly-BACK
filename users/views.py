@@ -50,6 +50,11 @@ class LogoutView(APIView):
             )
         try:
             token = RefreshToken(refresh_token)
+            if str(token.get('user_id')) != str(request.user.id):
+                return error_response(
+                    'This refresh token does not belong to the authenticated user.',
+                    status.HTTP_403_FORBIDDEN,
+                )
             token.blacklist()
             return Response({'message': 'Successfully logged out.'}, status=status.HTTP_200_OK)
         except TokenError:

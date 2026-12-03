@@ -37,7 +37,7 @@ class TestAuthPositive:
     def test_login_success(self, api_client, regular_user):
         response = api_client.post(
             '/api/v1/auth/login/',
-            {'username': regular_user.username, 'password': 'StrongPassword123!'},
+            {'username': regular_user.username, 'password': 'password123'},
         )
         assert response.status_code == status.HTTP_200_OK
         assert 'access' in response.data
@@ -46,7 +46,7 @@ class TestAuthPositive:
     def test_refresh_token_success(self, api_client, regular_user):
         login_resp = api_client.post(
             '/api/v1/auth/login/',
-            {'username': regular_user.username, 'password': 'StrongPassword123!'},
+            {'username': regular_user.username, 'password': 'password123'},
         )
         refresh_resp = api_client.post(
             '/api/v1/auth/refresh/',
@@ -59,7 +59,7 @@ class TestAuthPositive:
     def test_logout_blacklists_refresh_token(self, api_client, regular_user):
         login_resp = api_client.post(
             '/api/v1/auth/login/',
-            {'username': regular_user.username, 'password': 'StrongPassword123!'},
+            {'username': regular_user.username, 'password': 'password123'},
         )
         access = login_resp.data['access']
         refresh = login_resp.data['refresh']
@@ -132,6 +132,31 @@ class TestAuthNegative:
         assert too_short.status_code == status.HTTP_400_BAD_REQUEST
         assert 'password' in too_short.data['details']
 
+    def test_register_invalid_username_and_weak_password(self, api_client):
+        bad_username = api_client.post(
+            '/api/v1/auth/register/',
+            {
+                'username': 'bad user name',
+                'email': 'baduser@example.com',
+                'password': 'StrongPassword123!',
+                'password_confirmation': 'StrongPassword123!',
+            },
+        )
+        assert bad_username.status_code == status.HTTP_400_BAD_REQUEST
+        assert 'username' in bad_username.data['details']
+
+        weak_password = api_client.post(
+            '/api/v1/auth/register/',
+            {
+                'username': 'valid_username',
+                'email': 'weakpass@example.com',
+                'password': '12345678',
+                'password_confirmation': '12345678',
+            },
+        )
+        assert weak_password.status_code == status.HTTP_400_BAD_REQUEST
+        assert 'password' in weak_password.data['details']
+
     def test_login_invalid_credentials(self, api_client, regular_user):
         response = api_client.post(
             '/api/v1/auth/login/',
@@ -151,3 +176,16 @@ class TestAuthNegative:
             {'refresh': 'not-a-valid-jwt'},
         )
         assert bad_token_resp.status_code == status.HTTP_400_BAD_REQUEST
+
+    def test_logout_other_users_refresh_token_forbidden(
+        self, api_client, regular_user, other_auth_client
+    ):
+        login_resp = api_client.post(
+            '/api/v1/auth/login/',
+            {'username': regular_user.username, 'password': 'password123'},
+        )
+        response = other_auth_client.post(
+            '/api/v1/auth/logout/',
+            {'refresh': login_resp.data['refresh']},
+        )
+        assert response.status_code == status.HTTP_403_FORBIDDEN

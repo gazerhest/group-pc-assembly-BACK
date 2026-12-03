@@ -20,6 +20,16 @@ def regular_user():
 
 
 @pytest.fixture(scope="function")
+def other_user():
+    return User.objects.create_user(
+        username='other_user',
+        email='other@example.com',
+        password='password123',
+        is_staff=False,
+    )
+
+
+@pytest.fixture(scope="function")
 def admin_user():
     return User.objects.create_user(
         username='admin_user',
@@ -43,6 +53,11 @@ def _authenticate_client(client, user, password):
 @pytest.fixture(scope="function")
 def auth_client(regular_user):
     return _authenticate_client(APIClient(), regular_user, 'password123')
+
+
+@pytest.fixture(scope="function")
+def other_auth_client(other_user):
+    return _authenticate_client(APIClient(), other_user, 'password123')
 
 
 @pytest.fixture(scope="function")

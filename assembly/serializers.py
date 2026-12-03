@@ -82,7 +82,6 @@ class BuildItemSerializer(serializers.ModelSerializer):
         queryset=Part.objects.select_related('category').all(),
         source='part'
     )
-    quantity = serializers.IntegerField(default=1)
     part_title=serializers.CharField(source='part.title', read_only=True)
     category = serializers.CharField(source='part.category.name', read_only=True)
     unit_price = serializers.DecimalField(source='part.price', max_digits=10, decimal_places=2, read_only=True)

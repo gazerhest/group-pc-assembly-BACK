@@ -1,64 +1,6 @@
 from decimal import Decimal
 import pytest
-from django.contrib.auth.models import User
-from rest_framework.test import APIClient
 from assembly.models import Build, BuildItem, Category, Manufacturer, Part
-
-
-@pytest.fixture
-def api_client():
-    return APIClient()
-
-
-@pytest.fixture
-def regular_user(db):
-    return User.objects.create_user(
-        username='test_regular_user',
-        email='regular@test.com',
-        password='StrongPassword123!',
-        is_staff=False,
-    )
-
-
-@pytest.fixture
-def other_user(db):
-    return User.objects.create_user(
-        username='test_other_user',
-        email='other@test.com',
-        password='StrongPassword123!',
-        is_staff=False,
-    )
-
-
-@pytest.fixture
-def admin_user(db):
-    return User.objects.create_user(
-        username='test_admin_user',
-        email='admin@test.com',
-        password='StrongPassword123!',
-        is_staff=True,
-    )
-
-
-@pytest.fixture
-def auth_client(regular_user):
-    client = APIClient()
-    client.force_authenticate(user=regular_user)
-    return client
-
-
-@pytest.fixture
-def other_auth_client(other_user):
-    client = APIClient()
-    client.force_authenticate(user=other_user)
-    return client
-
-
-@pytest.fixture
-def admin_client(admin_user):
-    client = APIClient()
-    client.force_authenticate(user=admin_user)
-    return client
 
 
 @pytest.fixture
