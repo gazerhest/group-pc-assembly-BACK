@@ -1,6 +1,7 @@
 import pytest
 from django.contrib.auth.models import User
 from rest_framework import status
+from rest_framework_simplejwt.tokens import AccessToken
 
 
 @pytest.mark.django_db
@@ -34,7 +35,7 @@ class TestAuthPositive:
         )
         assert logout_resp.status_code == status.HTTP_200_OK
 
-    def test_login_success(self, api_client, regular_user):
+    def test_login_success(self, api_client, regular_user, admin_user):
         response = api_client.post(
             '/api/v1/auth/login/',
             {'username': regular_user.username, 'password': 'password123'},
@@ -42,6 +43,18 @@ class TestAuthPositive:
         assert response.status_code == status.HTTP_200_OK
         assert 'access' in response.data
         assert 'refresh' in response.data
+        regular_token = AccessToken(response.data['access'])
+        assert regular_token['username'] == regular_user.username
+        assert regular_token['is_staff'] is False
+
+        admin_resp = api_client.post(
+            '/api/v1/auth/login/',
+            {'username': admin_user.username, 'password': 'password123'},
+        )
+        assert admin_resp.status_code == status.HTTP_200_OK
+        admin_token = AccessToken(admin_resp.data['access'])
+        assert admin_token['username'] == admin_user.username
+        assert admin_token['is_staff'] is True
 
     def test_refresh_token_success(self, api_client, regular_user):
         login_resp = api_client.post(
